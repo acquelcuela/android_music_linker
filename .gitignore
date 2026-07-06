@@ -1,2 +1,13 @@
 /*.md
 /*.txt
+
+# Android/IDE generated files
+**/.gradle/
+**/.idea/
+**/build/
+**/local.properties
+**/*.iml
+**/.DS_Store
+**/captures/
+**/.externalNativeBuild/
+**/.cxx/
