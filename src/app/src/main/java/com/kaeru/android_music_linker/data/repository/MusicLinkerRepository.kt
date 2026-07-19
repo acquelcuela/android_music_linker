@@ -2,6 +2,7 @@ package com.kaeru.android_music_linker.data.repository
 
 import com.kaeru.android_music_linker.data.local.entity.Artist
 import com.kaeru.android_music_linker.data.local.entity.Release
+import com.kaeru.android_music_linker.data.local.entity.ReleaseStatus
 import com.kaeru.android_music_linker.data.local.entity.StreamingLink
 import com.kaeru.android_music_linker.data.remote.MusicBrainzArtist
 import com.kaeru.android_music_linker.data.remote.MusicBrainzReleaseGroup
@@ -58,13 +59,21 @@ class MusicLinkerRepository(
         )
     }
 
-    suspend fun toggleReleaseFavorite(release: Release) {
-        releaseRepository.update(release.copy(isFavorite = !release.isFavorite))
+    suspend fun cycleReleaseStatus(release: Release) {
+        releaseRepository.update(release.copy(status = ReleaseStatus.next(release.status)))
+    }
+
+    suspend fun toggleReleasePinned(release: Release) {
+        releaseRepository.update(release.copy(isPinned = !release.isPinned))
     }
 
     suspend fun unfavoriteArtistAndReleases(artist: Artist) {
         artistRepository.update(artist.copy(isFavorite = false))
         releaseRepository.clearFavoritesForArtist(artist.id)
+    }
+
+    suspend fun updateArtistVocalKey(artist: Artist, vocalKey: String?) {
+        artistRepository.updateVocalKey(artist, vocalKey)
     }
 
     suspend fun saveStreamingLink(releaseId: Int, service: String, url: String) {

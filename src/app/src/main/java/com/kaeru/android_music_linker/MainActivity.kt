@@ -1,8 +1,8 @@
 package com.kaeru.android_music_linker
 
-import android.content.Intent
 import android.content.ContentResolver
 import android.content.SharedPreferences
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -10,33 +10,36 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,27 +62,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consumeAllChanges
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kaeru.android_music_linker.data.backup.MusicLinkerBackupRepository
 import com.kaeru.android_music_linker.data.local.AppDatabase
 import com.kaeru.android_music_linker.data.local.entity.Artist
 import com.kaeru.android_music_linker.data.local.entity.Release
+import com.kaeru.android_music_linker.data.local.entity.ReleaseStatus
 import com.kaeru.android_music_linker.data.local.entity.StreamingLink
 import com.kaeru.android_music_linker.data.remote.MusicBrainzArtist
 import com.kaeru.android_music_linker.data.remote.MusicBrainzClient
@@ -93,11 +104,14 @@ import com.kaeru.android_music_linker.ui.MusicLinkerViewModel
 import com.kaeru.android_music_linker.ui.formatBackupTimestamp
 import com.kaeru.android_music_linker.ui.theme.Android_music_linkerTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.net.URL
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MusicLinkerViewModel by viewModels {
@@ -121,6 +135,9 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsState()
             val context = LocalContext.current
             val coroutineScope = rememberCoroutineScope()
+            var streamingServiceOrder by remember {
+                mutableStateOf(loadStreamingServiceOrder(context))
+            }
             var pendingBackupJson by remember { mutableStateOf<String?>(null) }
             val createBackupLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("application/json")
@@ -163,16 +180,19 @@ class MainActivity : ComponentActivity() {
                     onAddArtist = viewModel::addFavoriteArtist,
                     onShowMoreSearchResults = viewModel::showMoreSearchResults,
                     onSelectArtist = viewModel::selectArtist,
+                    onUpdateArtistVocalKey = viewModel::updateArtistVocalKey,
                     onRequestUnfavoriteArtist = viewModel::requestUnfavoriteArtist,
-                    onClearSelectedArtist = viewModel::clearSelectedArtist,
                     onToggleReleaseType = viewModel::toggleReleaseType,
-                    onToggleReleaseFavorite = viewModel::toggleReleaseFavorite,
+                    onCycleReleaseStatus = viewModel::cycleReleaseStatus,
+                    onTogglePin = viewModel::toggleReleasePinned,
                     onSelectRelease = viewModel::selectRelease,
                     onNoStreamingLinks = viewModel::showNoStreamingLinksMessage,
-                    onToggleFavoriteReleasesOnly = viewModel::toggleFavoriteReleasesOnly,
+                    onSetReleaseStatusFilter = viewModel::setReleaseStatusFilter,
+                    onSetHomeReleaseStatusFilter = viewModel::setHomeReleaseStatusFilter,
                     onStreamingLinkChange = viewModel::updateStreamingLinkDraft,
                     onSaveStreamingLink = viewModel::saveStreamingLink,
                     onRefreshSelectedArtistReleases = viewModel::refreshSelectedArtistReleases,
+                    onClearSelectedArtist = viewModel::clearSelectedArtist,
                     onQueueArtistRefresh = viewModel::queueArtistReleaseRefresh,
                     onManualReleaseTitleChange = viewModel::updateManualReleaseTitle,
                     onManualReleaseTypeChange = viewModel::updateManualReleaseType,
@@ -212,6 +232,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenStreamingLink = { url ->
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    },
+                    streamingServiceOrder = streamingServiceOrder,
+                    onStreamingServiceOrderChange = { newOrder ->
+                        streamingServiceOrder = newOrder
+                        saveStreamingServiceOrder(context, newOrder)
                     },
                     onConfirmUnfavoriteArtist = viewModel::confirmUnfavoriteArtist,
                     onDismissUnfavoriteArtist = viewModel::dismissUnfavoriteArtist,
@@ -262,16 +287,19 @@ fun MusicLinkerScreen(
     onAddArtist: (MusicBrainzArtist) -> Unit,
     onShowMoreSearchResults: () -> Unit,
     onSelectArtist: (Artist) -> Unit,
+    onUpdateArtistVocalKey: (Artist, String?) -> Unit,
     onRequestUnfavoriteArtist: (Artist) -> Unit,
-    onClearSelectedArtist: () -> Unit,
     onToggleReleaseType: (String) -> Unit,
-    onToggleReleaseFavorite: (Release) -> Unit,
+    onCycleReleaseStatus: (Release) -> Unit,
+    onTogglePin: (Release) -> Unit,
     onSelectRelease: (Release) -> Unit,
     onNoStreamingLinks: (Release) -> Unit,
-    onToggleFavoriteReleasesOnly: () -> Unit,
+    onSetReleaseStatusFilter: (String?) -> Unit,
+    onSetHomeReleaseStatusFilter: (String) -> Unit,
     onStreamingLinkChange: (String, String) -> Unit,
     onSaveStreamingLink: (Release, String) -> Unit,
     onRefreshSelectedArtistReleases: () -> Unit,
+    onClearSelectedArtist: () -> Unit,
     onQueueArtistRefresh: (Artist) -> Unit,
     onManualReleaseTitleChange: (String) -> Unit,
     onManualReleaseTypeChange: (String) -> Unit,
@@ -284,6 +312,8 @@ fun MusicLinkerScreen(
     onBrowserLinkLongPressed: (BrowserSearchTarget, String) -> Unit,
     onCloseBrowser: () -> Unit,
     onOpenStreamingLink: (String) -> Unit,
+    streamingServiceOrder: List<String>,
+    onStreamingServiceOrderChange: (List<String>) -> Unit,
     onConfirmUnfavoriteArtist: () -> Unit,
     onDismissUnfavoriteArtist: () -> Unit,
     onConfirmSharedStreamingLink: () -> Unit,
@@ -293,9 +323,24 @@ fun MusicLinkerScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.Home) }
+    var randomRefreshKey by rememberSaveable { mutableStateOf(0) }
     val newTabState = remember { NewTabState() }
     BackHandler(enabled = selectedTab == AppTab.Add) {
         selectedTab = AppTab.Artists
+    }
+    BackHandler(enabled = selectedTab == AppTab.AddArtist) {
+        selectedTab = AppTab.Home
+    }
+    BackHandler(enabled = selectedTab == AppTab.StreamingOrder) {
+        selectedTab = AppTab.Home
+    }
+    BackHandler(enabled = selectedTab == AppTab.New) {
+        selectedTab = AppTab.Home
+    }
+    val navigateToRelease: (Release) -> Unit = { release ->
+        state.artists.firstOrNull { it.id == release.artistId }?.let(onSelectArtist)
+        onSelectRelease(release)
+        selectedTab = AppTab.Releases
     }
 
     state.pendingUnfavoriteArtist?.let { artist ->
@@ -377,7 +422,12 @@ fun MusicLinkerScreen(
                 bottomTabs.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
+                        onClick = {
+                            if (tab == AppTab.Random) {
+                                randomRefreshKey++
+                            }
+                            selectedTab = tab
+                        },
                         icon = {},
                         label = { Text(tab.label) }
                     )
@@ -395,16 +445,15 @@ fun MusicLinkerScreen(
                     state = state,
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
-                    onShowMoreRecentReleases = { selectedTab = AppTab.New },
-                    onSelectFavoriteRelease = { release ->
-                        state.artists.firstOrNull { it.id == release.artistId }?.let(onSelectArtist)
-                        onSelectRelease(release)
-                        selectedTab = AppTab.Releases
-                    },
+                    onOpenAddArtist = { selectedTab = AppTab.AddArtist },
+                    onOpenStreamingServiceOrder = { selectedTab = AppTab.StreamingOrder },
+                    onOpenNew = { selectedTab = AppTab.New },
+                    onSelectRelease = navigateToRelease,
                     onSelectRecentArtist = { artist ->
                         onSelectArtist(artist)
                         selectedTab = AppTab.Releases
                     },
+                    onSetHomeReleaseStatusFilter = onSetHomeReleaseStatusFilter,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -422,17 +471,20 @@ fun MusicLinkerScreen(
 
                 AppTab.Releases -> ReleasesContent(
                     state = state,
-                    onClearSelectedArtist = onClearSelectedArtist,
+                    onUpdateArtistVocalKey = onUpdateArtistVocalKey,
                     onToggleReleaseType = onToggleReleaseType,
-                    onToggleReleaseFavorite = onToggleReleaseFavorite,
+                    onCycleReleaseStatus = onCycleReleaseStatus,
+                    onTogglePin = onTogglePin,
                     onSelectRelease = onSelectRelease,
                     onNoStreamingLinks = onNoStreamingLinks,
-                    onToggleFavoriteReleasesOnly = onToggleFavoriteReleasesOnly,
+                    onSetReleaseStatusFilter = onSetReleaseStatusFilter,
                     onStreamingLinkChange = onStreamingLinkChange,
                     onSaveStreamingLink = onSaveStreamingLink,
                     onRefreshSelectedArtistReleases = onRefreshSelectedArtistReleases,
                     onSearchStreamingLink = onSearchStreamingLink,
                     onOpenStreamingLink = onOpenStreamingLink,
+                    onClearSelectedArtist = onClearSelectedArtist,
+                    streamingServiceOrder = streamingServiceOrder,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -447,12 +499,36 @@ fun MusicLinkerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                AppTab.Search -> SearchContent(
+                AppTab.AddArtist -> AddArtistContent(
                     state = state,
                     onQueryChange = onQueryChange,
                     onSearch = onSearch,
                     onAddArtist = onAddArtist,
                     onShowMoreSearchResults = onShowMoreSearchResults,
+                    onBack = { selectedTab = AppTab.Home },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                AppTab.Random -> RandomContent(
+                    state = state,
+                    refreshKey = randomRefreshKey,
+                    streamingServiceOrder = streamingServiceOrder,
+                    onOpenStreamingLink = onOpenStreamingLink,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                AppTab.StreamingOrder -> StreamingServiceOrderContent(
+                    order = streamingServiceOrder,
+                    onOrderChange = onStreamingServiceOrderChange,
+                    onBack = { selectedTab = AppTab.Home },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                AppTab.Later -> LaterContent(
+                    state = state,
+                    onTogglePin = onTogglePin,
+                    streamingServiceOrder = streamingServiceOrder,
+                    onOpenStreamingLink = onOpenStreamingLink,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -531,15 +607,26 @@ private fun HomeContent(
     state: MusicLinkerUiState,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
-    onShowMoreRecentReleases: () -> Unit,
-    onSelectFavoriteRelease: (Release) -> Unit,
+    onOpenAddArtist: () -> Unit,
+    onOpenStreamingServiceOrder: () -> Unit,
+    onOpenNew: () -> Unit,
+    onSelectRelease: (Release) -> Unit,
     onSelectRecentArtist: (Artist) -> Unit,
+    onSetHomeReleaseStatusFilter: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var settingsMenuExpanded by remember { mutableStateOf(false) }
-    val favoriteReleases = state.releases.filter { it.isFavorite }.releaseDateDescending()
-    val recentReleases = state.releases.releaseDateDescending().take(5)
+    val favoriteReleases = state.releases
+        .filter { it.status == state.homeReleaseStatusFilter }
+        .releaseDateDescending()
     val recentArtists = state.artists.sortedByDescending { it.createdAt }.take(3)
+    val latestLinkUpdateByReleaseId = state.streamingLinks
+        .groupBy { it.releaseId }
+        .mapValues { (_, links) -> links.maxOf { it.updatedAt } }
+    val recentAlbums = state.releases
+        .filter { it.id in latestLinkUpdateByReleaseId }
+        .sortedByDescending { latestLinkUpdateByReleaseId[it.id] }
+        .take(5)
     val artistNamesById = state.artists.associate { it.id to it.name }
     val linksByReleaseId = state.streamingLinks.groupBy { it.releaseId }
 
@@ -554,6 +641,14 @@ private fun HomeContent(
             ) {
                 Text("ホーム", style = MaterialTheme.typography.headlineMedium)
                 Spacer(modifier = Modifier.weight(1f))
+                Button(onClick = onOpenAddArtist) {
+                    Text("アーティスト追加")
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+                Button(onClick = onOpenNew) {
+                    Text("New")
+                }
+                Spacer(modifier = Modifier.size(8.dp))
                 Box {
                     IconButton(onClick = { settingsMenuExpanded = true }) {
                         Text("⚙", style = MaterialTheme.typography.titleLarge)
@@ -576,6 +671,13 @@ private fun HomeContent(
                                 onImportBackup()
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("サブスクURL順序") },
+                            onClick = {
+                                settingsMenuExpanded = false
+                                onOpenStreamingServiceOrder()
+                            }
+                        )
                     }
                 }
             }
@@ -588,7 +690,7 @@ private fun HomeContent(
                 ) {
                     Text("登録済みアーティスト: ${state.artists.size}")
                     Text("登録済み作品: ${state.releases.size}")
-                    Text("お気に入り作品: ${state.releases.count { it.isFavorite }}")
+                    Text("お気に入り作品: ${state.releases.count { it.status == ReleaseStatus.FAVORITE }}")
                 }
             }
         }
@@ -610,35 +712,40 @@ private fun HomeContent(
             }
         }
         item {
-            Text("最近のリリース", style = MaterialTheme.typography.titleMedium)
+            Text("最近追加したアルバム", style = MaterialTheme.typography.titleMedium)
         }
-        if (recentReleases.isEmpty()) {
+        if (recentAlbums.isEmpty()) {
             item {
-                Text("最近のリリースはまだありません")
+                Text("最近追加したアルバムはまだありません")
             }
         } else {
-            items(recentReleases, key = { "home_recent_release_${it.id}" }) { release ->
+            items(recentAlbums, key = { "recent_album_${it.id}" }) { release ->
                 CompactReleaseItem(
                     release = release,
                     artistName = artistNamesById[release.artistId].orEmpty(),
                     streamingLinkCount = linksByReleaseId[release.id].orEmpty().size,
-                    onClick = { onSelectFavoriteRelease(release) }
+                    onClick = { onSelectRelease(release) }
                 )
-            }
-            item {
-                TextButton(
-                    onClick = onShowMoreRecentReleases
-                ) {
-                    Text("もっと見る")
-                }
             }
         }
         item {
-            Text("お気に入り作品", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("作品", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.weight(1f))
+                ReleaseStatusDropdown(
+                    value = state.homeReleaseStatusFilter,
+                    onValueChange = onSetHomeReleaseStatusFilter,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
         if (favoriteReleases.isEmpty()) {
             item {
-                Text("お気に入り作品はまだありません")
+                Text("${state.homeReleaseStatusFilter.statusLabel()}の作品はまだありません")
             }
         } else {
             favoriteReleases
@@ -653,7 +760,7 @@ private fun HomeContent(
                             release = release,
                             artistName = artistNamesById[release.artistId].orEmpty(),
                             streamingLinkCount = linksByReleaseId[release.id].orEmpty().size,
-                            onClick = { onSelectFavoriteRelease(release) }
+                            onClick = { onSelectRelease(release) }
                         )
                     }
                 }
@@ -671,6 +778,14 @@ private fun ArtistsContent(
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var vocalKeyFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val vocalKeyFilterOptions = state.artists
+        .mapNotNull { it.vocalKey }
+        .distinct()
+        .sorted()
+    val filteredArtists = state.artists.filter {
+        vocalKeyFilter == null || it.vocalKey == vocalKeyFilter
+    }
 
     LazyColumn(
         modifier = modifier,
@@ -702,13 +817,29 @@ private fun ArtistsContent(
                 }
             }
         }
+        item {
+            VocalKeyDropdown(
+                value = vocalKeyFilter,
+                onValueChange = { vocalKeyFilter = it },
+                label = "絞り込み",
+                nullLabel = "すべて",
+                options = vocalKeyFilterOptions,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         StatusItems(state)
-        if (state.artists.isEmpty()) {
+        if (filteredArtists.isEmpty()) {
             item {
-                Text("まだ登録されていません")
+                Text(
+                    if (state.artists.isEmpty()) {
+                        "まだ登録されていません"
+                    } else {
+                        "該当するアーティストがありません"
+                    }
+                )
             }
         } else {
-            state.artists
+            filteredArtists
                 .groupBy { it.indexLabel() }
                 .toSortedMap(indexLabelComparator)
                 .forEach { (indexLabel, artists) ->
@@ -733,27 +864,31 @@ private fun ArtistsContent(
 @Composable
 private fun ReleasesContent(
     state: MusicLinkerUiState,
-    onClearSelectedArtist: () -> Unit,
+    onUpdateArtistVocalKey: (Artist, String?) -> Unit,
     onToggleReleaseType: (String) -> Unit,
-    onToggleReleaseFavorite: (Release) -> Unit,
+    onCycleReleaseStatus: (Release) -> Unit,
+    onTogglePin: (Release) -> Unit,
     onSelectRelease: (Release) -> Unit,
     onNoStreamingLinks: (Release) -> Unit,
-    onToggleFavoriteReleasesOnly: () -> Unit,
+    onSetReleaseStatusFilter: (String?) -> Unit,
     onStreamingLinkChange: (String, String) -> Unit,
     onSaveStreamingLink: (Release, String) -> Unit,
     onRefreshSelectedArtistReleases: () -> Unit,
     onSearchStreamingLink: (String, Release, String) -> Unit,
     onOpenStreamingLink: (String) -> Unit,
+    onClearSelectedArtist: () -> Unit,
+    streamingServiceOrder: List<String>,
     modifier: Modifier = Modifier
 ) {
     val baseReleases = state.selectedArtistId?.let { state.selectedArtistReleases } ?: state.releases
     val displayedReleases = baseReleases
-        .filter { !state.showFavoriteReleasesOnly || it.isFavorite }
+        .filter { state.releaseStatusFilter == null || it.status == state.releaseStatusFilter }
         .releaseDateDescending()
     val releasesByType = displayedReleases.groupBy { it.releaseType }
     val artistNamesById = state.artists.associate { it.id to it.name }
     val linksByReleaseId = state.streamingLinks.groupBy { it.releaseId }
     val title = state.selectedArtistName?.let { "$it の作品" } ?: "作品"
+    val selectedArtist = state.artists.firstOrNull { it.id == state.selectedArtistId }
     val selectedArtistRefreshing = state.selectedArtistId == state.refreshingArtistId
     val selectedArtistRefreshQueued = state.selectedArtistId in state.queuedRefreshArtistIds
 
@@ -763,15 +898,32 @@ private fun ReleasesContent(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onToggleFavoriteReleasesOnly) {
-                        Text(if (state.showFavoriteReleasesOnly) "すべて表示" else "お気に入りのみ")
-                    }
-                    if (state.selectedArtistId != null) {
-                        Button(onClick = onClearSelectedArtist) {
-                            Text("全作品")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(title, style = MaterialTheme.typography.headlineMedium)
+                    if (selectedArtist != null) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        TextButton(onClick = onClearSelectedArtist) {
+                            Text("絞り込み解除")
                         }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReleaseStatusFilterDropdown(
+                        value = state.releaseStatusFilter,
+                        onValueChange = onSetReleaseStatusFilter,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selectedArtist != null) {
+                        VocalKeyDropdown(
+                            value = selectedArtist.vocalKey,
+                            onValueChange = { onUpdateArtistVocalKey(selectedArtist, it) },
+                            label = "キー",
+                            nullLabel = "未設定",
+                            modifier = Modifier.weight(1f)
+                        )
                         Button(
                             onClick = onRefreshSelectedArtistReleases,
                             enabled = !selectedArtistRefreshing && !selectedArtistRefreshQueued
@@ -801,7 +953,7 @@ private fun ReleasesContent(
             }
         } else if (displayedReleases.isEmpty()) {
             item {
-                Text("お気に入り作品はまだありません")
+                Text("該当する作品はまだありません")
             }
         } else {
             releaseTypeSections.forEach { releaseType ->
@@ -825,13 +977,15 @@ private fun ReleasesContent(
                                 linkDrafts = state.streamingLinkDrafts,
                                 artistName = artistNamesById[release.artistId].orEmpty(),
                                 streamingLinkCount = linksByReleaseId[release.id].orEmpty().size,
-                                onToggleFavorite = onToggleReleaseFavorite,
+                                onCycleStatus = onCycleReleaseStatus,
+                                onTogglePin = onTogglePin,
                                 onSelectRelease = onSelectRelease,
                                 onNoStreamingLinks = onNoStreamingLinks,
                                 onStreamingLinkChange = onStreamingLinkChange,
                                 onSaveStreamingLink = onSaveStreamingLink,
                                 onSearchStreamingLink = onSearchStreamingLink,
-                                onOpenStreamingLink = onOpenStreamingLink
+                                onOpenStreamingLink = onOpenStreamingLink,
+                                streamingServiceOrder = streamingServiceOrder
                             )
                         }
                     }
@@ -859,13 +1013,15 @@ private fun ReleasesContent(
                             linkDrafts = state.streamingLinkDrafts,
                             artistName = artistNamesById[release.artistId].orEmpty(),
                             streamingLinkCount = linksByReleaseId[release.id].orEmpty().size,
-                            onToggleFavorite = onToggleReleaseFavorite,
+                            onCycleStatus = onCycleReleaseStatus,
+                            onTogglePin = onTogglePin,
                             onSelectRelease = onSelectRelease,
                             onNoStreamingLinks = onNoStreamingLinks,
                             onStreamingLinkChange = onStreamingLinkChange,
                             onSaveStreamingLink = onSaveStreamingLink,
                             onSearchStreamingLink = onSearchStreamingLink,
-                            onOpenStreamingLink = onOpenStreamingLink
+                            onOpenStreamingLink = onOpenStreamingLink,
+                            streamingServiceOrder = streamingServiceOrder
                         )
                     }
                 }
@@ -982,12 +1138,13 @@ private fun AddReleaseContent(
 }
 
 @Composable
-private fun SearchContent(
+private fun AddArtistContent(
     state: MusicLinkerUiState,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onAddArtist: (MusicBrainzArtist) -> Unit,
     onShowMoreSearchResults: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -995,7 +1152,16 @@ private fun SearchContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("検索", style = MaterialTheme.typography.headlineMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("アーティスト追加", style = MaterialTheme.typography.headlineMedium)
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(onClick = onBack) {
+                    Text("戻る")
+                }
+            }
         }
         item {
             Row(
@@ -1051,6 +1217,421 @@ private fun SearchContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("もっと見る")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RandomContent(
+    state: MusicLinkerUiState,
+    refreshKey: Int,
+    streamingServiceOrder: List<String>,
+    onOpenStreamingLink: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val favoriteReleases = state.releases.filter { it.status == ReleaseStatus.FAVORITE }
+    val favoriteReleaseIds = favoriteReleases.map { it.id }
+    val randomReleases = remember(refreshKey, favoriteReleaseIds) {
+        favoriteReleases.shuffled().take(5)
+    }
+    val artistNamesById = state.artists.associate { it.id to it.name }
+    val linksByReleaseId = state.streamingLinks.groupBy { it.releaseId }
+    var pendingReleaseForPlayback by remember { mutableStateOf<Release?>(null) }
+    var pendingPlaybackLinks by remember { mutableStateOf<List<StreamingLink>>(emptyList()) }
+
+    fun openRelease(release: Release) {
+        val orderedLinks = linksByReleaseId[release.id]
+            .orEmpty()
+            .sortedBy { link ->
+                streamingServiceOrder.indexOf(link.service).let { if (it >= 0) it else Int.MAX_VALUE }
+            }
+        when (orderedLinks.size) {
+            0 -> {
+                pendingPlaybackLinks = emptyList()
+                pendingReleaseForPlayback = release
+            }
+            1 -> {
+                pendingPlaybackLinks = emptyList()
+                pendingReleaseForPlayback = null
+                onOpenStreamingLink(orderedLinks.first().url)
+            }
+            else -> {
+                pendingReleaseForPlayback = release
+                pendingPlaybackLinks = orderedLinks
+            }
+        }
+    }
+
+    pendingReleaseForPlayback?.let { release ->
+        if (pendingPlaybackLinks.isEmpty()) {
+            AlertDialog(
+                onDismissRequest = { pendingReleaseForPlayback = null },
+                title = { Text("サブスクURL未登録") },
+                text = { Text("${release.title} に再生可能なサブスクURLがありません。") },
+                confirmButton = {
+                    TextButton(onClick = { pendingReleaseForPlayback = null }) {
+                        Text("閉じる")
+                    }
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = {
+                    pendingReleaseForPlayback = null
+                    pendingPlaybackLinks = emptyList()
+                },
+                title = { Text(release.title) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("再生先を選んでください")
+                        pendingPlaybackLinks.forEach { link ->
+                            Button(
+                                onClick = {
+                                    onOpenStreamingLink(link.url)
+                                    pendingReleaseForPlayback = null
+                                    pendingPlaybackLinks = emptyList()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(link.service)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingReleaseForPlayback = null
+                        pendingPlaybackLinks = emptyList()
+                    }) {
+                        Text("閉じる")
+                    }
+                }
+            )
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Random", style = MaterialTheme.typography.headlineMedium)
+        }
+        item {
+            Text(
+                text = "お気に入り済みの作品からランダムに5件表示しています",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        StatusItems(state)
+
+        if (randomReleases.isEmpty()) {
+            item {
+                Text("お気に入り作品はまだありません")
+            }
+        } else {
+            items(randomReleases, key = { "random_${it.id}" }) { release ->
+                CompactReleaseItem(
+                    release = release,
+                    artistName = artistNamesById[release.artistId].orEmpty(),
+                    streamingLinkCount = linksByReleaseId[release.id].orEmpty().size,
+                    onClick = {
+                        openRelease(release)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaterContent(
+    state: MusicLinkerUiState,
+    onTogglePin: (Release) -> Unit,
+    streamingServiceOrder: List<String>,
+    onOpenStreamingLink: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pinnedReleases = state.releases.filter { it.isPinned }.releaseDateDescending()
+    val artistNamesById = state.artists.associate { it.id to it.name }
+    val linksByReleaseId = state.streamingLinks.groupBy { it.releaseId }
+    val scope = rememberCoroutineScope()
+    val pendingRemovalJobs = remember { mutableStateMapOf<Int, Job>() }
+    var pendingReleaseForPlayback by remember { mutableStateOf<Release?>(null) }
+    var pendingPlaybackLinks by remember { mutableStateOf<List<StreamingLink>>(emptyList()) }
+
+    fun requestRemoval(release: Release) {
+        pendingRemovalJobs[release.id]?.cancel()
+        pendingRemovalJobs[release.id] = scope.launch {
+            delay(3_000)
+            onTogglePin(release)
+            pendingRemovalJobs.remove(release.id)
+        }
+    }
+
+    fun cancelRemoval(releaseId: Int) {
+        pendingRemovalJobs[releaseId]?.cancel()
+        pendingRemovalJobs.remove(releaseId)
+    }
+
+    fun openRelease(release: Release) {
+        val orderedLinks = linksByReleaseId[release.id]
+            .orEmpty()
+            .sortedBy { link ->
+                streamingServiceOrder.indexOf(link.service).let { if (it >= 0) it else Int.MAX_VALUE }
+            }
+        when (orderedLinks.size) {
+            0 -> {
+                pendingPlaybackLinks = emptyList()
+                pendingReleaseForPlayback = release
+            }
+            1 -> {
+                pendingPlaybackLinks = emptyList()
+                pendingReleaseForPlayback = null
+                onOpenStreamingLink(orderedLinks.first().url)
+            }
+            else -> {
+                pendingReleaseForPlayback = release
+                pendingPlaybackLinks = orderedLinks
+            }
+        }
+    }
+
+    pendingReleaseForPlayback?.let { release ->
+        if (pendingPlaybackLinks.isEmpty()) {
+            AlertDialog(
+                onDismissRequest = { pendingReleaseForPlayback = null },
+                title = { Text("サブスクURL未登録") },
+                text = { Text("${release.title} に再生可能なサブスクURLがありません。") },
+                confirmButton = {
+                    TextButton(onClick = { pendingReleaseForPlayback = null }) {
+                        Text("閉じる")
+                    }
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = {
+                    pendingReleaseForPlayback = null
+                    pendingPlaybackLinks = emptyList()
+                },
+                title = { Text(release.title) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("再生先を選んでください")
+                        pendingPlaybackLinks.forEach { link ->
+                            Button(
+                                onClick = {
+                                    onOpenStreamingLink(link.url)
+                                    pendingReleaseForPlayback = null
+                                    pendingPlaybackLinks = emptyList()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(link.service)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingReleaseForPlayback = null
+                        pendingPlaybackLinks = emptyList()
+                    }) {
+                        Text("閉じる")
+                    }
+                }
+            )
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Later", style = MaterialTheme.typography.headlineMedium)
+        }
+        item {
+            Text(
+                text = "タップでサブスクアプリを開きます",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        StatusItems(state)
+
+        if (pinnedReleases.isEmpty()) {
+            item {
+                Text("「後で聞く」に追加した作品はまだありません")
+            }
+        } else {
+            pinnedReleases
+                .groupBy { it.indexLabel() }
+                .toSortedMap(indexLabelComparator)
+                .forEach { (indexLabel, releases) ->
+                    item(key = "later_index_$indexLabel") {
+                        Text(indexLabel, style = MaterialTheme.typography.titleSmall)
+                    }
+                    items(releases, key = { "later_${it.id}" }) { release ->
+                        val pendingRemoval = release.id in pendingRemovalJobs
+                        CompactReleaseItem(
+                            release = release,
+                            artistName = artistNamesById[release.artistId].orEmpty(),
+                            streamingLinkCount = linksByReleaseId[release.id].orEmpty().size,
+                            onClick = { openRelease(release) },
+                            trailingContent = {
+                                if (pendingRemoval) {
+                                    OutlinedButton(onClick = { cancelRemoval(release.id) }) {
+                                        Text("元に戻す")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { requestRemoval(release) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = pinnedOnButtonContainer,
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text("解除")
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+        }
+    }
+}
+
+@Composable
+private fun StreamingServiceOrderContent(
+    order: List<String>,
+    onOrderChange: (List<String>) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val normalizedOrder = order.normalizedStreamingServiceOrder()
+
+    fun moveItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        val mutableOrder = normalizedOrder.toMutableList()
+        val item = mutableOrder.removeAt(fromIndex)
+        mutableOrder.add(toIndex, item)
+        onOrderChange(mutableOrder)
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("サブスクURL順序", style = MaterialTheme.typography.headlineMedium)
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(onClick = onBack) {
+                    Text("戻る")
+                }
+            }
+        }
+        item {
+            Text(
+                text = "長押しして上下にドラッグすると、入力欄と保存済みリンクの表示順が変わります。",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        item {
+            TextButton(onClick = { onOrderChange(streamingServices) }) {
+                Text("初期順に戻す")
+            }
+        }
+
+        itemsIndexed(
+            items = normalizedOrder,
+            key = { _, service -> service }
+        ) { index, service ->
+            val dragged = index == draggingIndex
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        if (dragged) {
+                            translationY = dragOffset
+                            alpha = 0.92f
+                        }
+                    }
+                    .zIndex(if (dragged) 1f else 0f)
+                    .pointerInput(normalizedOrder) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                draggingIndex = index
+                                dragOffset = 0f
+                            },
+                            onDragCancel = {
+                                draggingIndex = -1
+                                dragOffset = 0f
+                            },
+                            onDragEnd = {
+                                draggingIndex = -1
+                                dragOffset = 0f
+                                onOrderChange(normalizedOrder)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consumeAllChanges()
+                                val currentIndex = draggingIndex
+                                if (currentIndex != index && currentIndex != -1) return@detectDragGesturesAfterLongPress
+                                draggingIndex = index
+                                dragOffset += dragAmount.y
+
+                                val currentInfo = listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.index == index }
+                                    ?: return@detectDragGesturesAfterLongPress
+                                val draggedCenter = currentInfo.offset + dragOffset + currentInfo.size / 2f
+                                val targetInfo = listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { item ->
+                                        item.index != index &&
+                                            draggedCenter >= item.offset &&
+                                            draggedCenter <= item.offset + item.size
+                                    }
+                                    ?: return@detectDragGesturesAfterLongPress
+
+                                val targetIndex = targetInfo.index
+                                val targetCenter = targetInfo.offset + targetInfo.size / 2f
+                                val crossed = when {
+                                    targetIndex > index -> draggedCenter > targetCenter
+                                    targetIndex < index -> draggedCenter < targetCenter
+                                    else -> false
+                                }
+                                if (crossed) {
+                                    moveItem(index, targetIndex)
+                                    draggingIndex = targetIndex
+                                }
+                            }
+                        )
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("≡", style = MaterialTheme.typography.headlineMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(service, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "ドラッグして順番を変更",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -1396,7 +1977,8 @@ private fun CompactReleaseItem(
     release: Release,
     artistName: String,
     streamingLinkCount: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     ElevatedCard(
         modifier = Modifier
@@ -1429,6 +2011,7 @@ private fun CompactReleaseItem(
                     }
                 )
             }
+            trailingContent?.invoke()
         }
     }
 }
@@ -1496,13 +2079,15 @@ private fun ReleaseItem(
     linkDrafts: Map<String, String>,
     artistName: String,
     streamingLinkCount: Int,
-    onToggleFavorite: (Release) -> Unit,
+    onCycleStatus: (Release) -> Unit,
+    onTogglePin: (Release) -> Unit,
     onSelectRelease: (Release) -> Unit,
     onNoStreamingLinks: (Release) -> Unit,
     onStreamingLinkChange: (String, String) -> Unit,
     onSaveStreamingLink: (Release, String) -> Unit,
     onSearchStreamingLink: (String, Release, String) -> Unit,
-    onOpenStreamingLink: (String) -> Unit
+    onOpenStreamingLink: (String) -> Unit,
+    streamingServiceOrder: List<String>
 ) {
     val clipboardManager = LocalClipboardManager.current
     var showLinkEditor by remember(release.id) { mutableStateOf(false) }
@@ -1572,28 +2157,38 @@ private fun ReleaseItem(
                         }
                     )
                 }
-                Button(
-                    onClick = { onToggleFavorite(release) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (release.isFavorite) {
-                            favoriteOnButtonContainer
-                        } else {
-                            favoriteOffButtonContainer
-                        },
-                        contentColor = if (release.isFavorite) {
-                            favoriteOnButtonContent
-                        } else {
-                            favoriteOffButtonContent
-                        }
-                    )
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(if (release.isFavorite) "お気に入り済み" else "お気に入り")
+                    Button(
+                        onClick = { onTogglePin(release) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (release.isPinned) {
+                                pinnedOnButtonContainer
+                            } else {
+                                pinnedOffButtonContainer
+                            },
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(if (release.isPinned) "後で聞く済み" else "後で聞く")
+                    }
+                    Button(
+                        onClick = { onCycleStatus(release) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = release.status.statusButtonContainerColor(),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(release.status.statusLabel())
+                    }
                 }
             }
 
             if (selected) {
                 val linksByService = streamingLinks.associateBy { it.service }
-                val savedLinks = streamingServices.mapNotNull { linksByService[it] }
+                val savedLinks = streamingServiceOrder.mapNotNull { linksByService[it] }
                 if (savedLinks.isEmpty()) {
                     Text(
                         text = "サブスクリンク未登録",
@@ -1624,7 +2219,7 @@ private fun ReleaseItem(
                         style = MaterialTheme.typography.bodySmall,
                         color = secondaryTextColor
                     )
-                    streamingServices.forEach { service ->
+                    streamingServiceOrder.forEach { service ->
                         val currentUrl = linkDrafts[service] ?: linksByService[service]?.url.orEmpty()
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -1664,8 +2259,11 @@ private enum class AppTab(val label: String) {
     Artists("Artists"),
     Releases("Releases"),
     New("New"),
+    Later("Later"),
     Add("Add"),
-    Search("Search")
+    AddArtist("Add Artist"),
+    StreamingOrder("Streaming Order"),
+    Random("Random")
 }
 
 private enum class NewSource(val label: String, val url: String) {
@@ -1678,8 +2276,8 @@ private val bottomTabs = listOf(
     AppTab.Home,
     AppTab.Artists,
     AppTab.Releases,
-    AppTab.New,
-    AppTab.Search
+    AppTab.Later,
+    AppTab.Random
 )
 
 data class BrowserSearchTarget(
@@ -1700,7 +2298,212 @@ private fun String.label(): String =
 
 private val releaseTypeSections = listOf("album", "single", "ep", "compilation")
 
+private val vocalKeyOptions = listOf(
+    "hiF",
+    "hiF#",
+    "hiG",
+    "hiG#",
+    "hiA",
+    "hiA#",
+    "hiB",
+    "mid1C",
+    "mid1C#",
+    "mid1D",
+    "mid1D#",
+    "mid1E",
+    "mid1F",
+    "mid1F#",
+    "mid1G",
+    "mid1G#",
+    "mid1A",
+    "mid1A#",
+    "mid1B",
+    "mid2C",
+    "mid2C#",
+    "mid2D",
+    "mid2D#",
+    "mid2E",
+    "mid2F",
+    "mid2F#",
+    "mid2G",
+    "mid2G#"
+)
+
 private val streamingServices = listOf("Amazon Music", "YouTube Music", "Apple Music", "Spotify")
+private const val STREAMING_SERVICE_ORDER_PREFS = "streaming_service_order"
+private const val STREAMING_SERVICE_ORDER_KEY = "order"
+
+private fun List<String>.normalizedStreamingServiceOrder(): List<String> {
+    val knownServices = streamingServices.toSet()
+    val result = mutableListOf<String>()
+    for (service in this) {
+        if (service in knownServices && service !in result) {
+            result += service
+        }
+    }
+    for (service in streamingServices) {
+        if (service !in result) {
+            result += service
+        }
+    }
+    return result
+}
+
+private fun loadStreamingServiceOrder(context: android.content.Context): List<String> {
+    val stored = context
+        .getSharedPreferences(STREAMING_SERVICE_ORDER_PREFS, android.content.Context.MODE_PRIVATE)
+        .getString(STREAMING_SERVICE_ORDER_KEY, null)
+        ?.split("|")
+        .orEmpty()
+    return (stored + streamingServices).normalizedStreamingServiceOrder()
+}
+
+private fun saveStreamingServiceOrder(
+    context: android.content.Context,
+    order: List<String>
+) {
+    context.getSharedPreferences(
+        STREAMING_SERVICE_ORDER_PREFS,
+        android.content.Context.MODE_PRIVATE
+    )
+        .edit()
+        .putString(STREAMING_SERVICE_ORDER_KEY, order.normalizedStreamingServiceOrder().joinToString("|"))
+        .apply()
+}
+
+@Composable
+private fun VocalKeyDropdown(
+    value: String?,
+    onValueChange: (String?) -> Unit,
+    label: String,
+    nullLabel: String,
+    options: List<String> = vocalKeyOptions,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Button(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("$label: ${value ?: nullLabel}")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text(nullLabel) },
+                onClick = {
+                    expanded = false
+                    onValueChange(null)
+                }
+            )
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        expanded = false
+                        onValueChange(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleaseStatusDropdown(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    options: List<String> = releaseStatusOptions
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Button(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(value.statusLabel())
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.statusLabel()) },
+                    onClick = {
+                        expanded = false
+                        onValueChange(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleaseStatusFilterDropdown(
+    value: String?,
+    onValueChange: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+    options: List<String> = releaseStatusOptions
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Button(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(value?.statusLabel() ?: "全て")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("全て") },
+                onClick = {
+                    expanded = false
+                    onValueChange(null)
+                }
+            )
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.statusLabel()) },
+                    onClick = {
+                        expanded = false
+                        onValueChange(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+private val releaseStatusOptions = listOf(
+    ReleaseStatus.FAVORITE,
+    ReleaseStatus.BEST,
+    ReleaseStatus.LIVE,
+    ReleaseStatus.NONE
+)
+
+private fun String.statusLabel(): String = when (this) {
+    ReleaseStatus.FAVORITE -> "お気に入り"
+    ReleaseStatus.BEST -> "ベスト"
+    ReleaseStatus.LIVE -> "ライブ"
+    ReleaseStatus.NONE -> "未設定"
+    else -> this
+}
+
+private fun String.statusButtonContainerColor(): Color = when (this) {
+    ReleaseStatus.FAVORITE -> favoriteStatusButtonContainer
+    ReleaseStatus.BEST -> bestStatusButtonContainer
+    ReleaseStatus.LIVE -> liveStatusButtonContainer
+    else -> noneStatusButtonContainer
+}
 
 private val selectedReleaseBackground = Color(0xFFEAF4FF)
 private val selectedReleaseBorder = Color(0xFF6FA8DC)
@@ -1709,10 +2512,13 @@ private val selectedReleaseSecondaryContent = Color(0xFF486581)
 private val selectedReleaseAccentContent = Color(0xFF0B5CAD)
 private val selectedReleaseWarningContent = Color(0xFF9A3412)
 
-private val favoriteOffButtonContainer = Color(0xFF5B6EE1)
-private val favoriteOffButtonContent = Color.White
-private val favoriteOnButtonContainer = Color(0xFF2E7D32)
-private val favoriteOnButtonContent = Color.White
+private val noneStatusButtonContainer = Color(0xFF5B6EE1)
+private val favoriteStatusButtonContainer = Color(0xFF2E7D32)
+private val bestStatusButtonContainer = Color(0xFFB8860B)
+private val liveStatusButtonContainer = Color(0xFFC62828)
+
+private val pinnedOnButtonContainer = Color(0xFFE91E63)
+private val pinnedOffButtonContainer = Color(0xFF9E9E9E)
 
 private fun serviceSearchUrl(service: String, query: String): String =
     when (service) {
@@ -1865,16 +2671,19 @@ fun MusicLinkerScreenPreview() {
             onAddArtist = {},
             onShowMoreSearchResults = {},
             onSelectArtist = {},
+            onUpdateArtistVocalKey = { _, _ -> },
             onRequestUnfavoriteArtist = {},
-            onClearSelectedArtist = {},
             onToggleReleaseType = {},
-            onToggleReleaseFavorite = {},
+            onCycleReleaseStatus = {},
+            onTogglePin = {},
             onSelectRelease = {},
             onNoStreamingLinks = {},
-            onToggleFavoriteReleasesOnly = {},
+            onSetReleaseStatusFilter = {},
+            onSetHomeReleaseStatusFilter = {},
             onStreamingLinkChange = { _, _ -> },
             onSaveStreamingLink = { _, _ -> },
             onRefreshSelectedArtistReleases = {},
+            onClearSelectedArtist = {},
             onQueueArtistRefresh = {},
             onManualReleaseTitleChange = {},
             onManualReleaseTypeChange = {},
@@ -1887,6 +2696,8 @@ fun MusicLinkerScreenPreview() {
             onBrowserLinkLongPressed = { _, _ -> },
             onCloseBrowser = {},
             onOpenStreamingLink = {},
+            streamingServiceOrder = streamingServices,
+            onStreamingServiceOrderChange = {},
             onConfirmUnfavoriteArtist = {},
             onDismissUnfavoriteArtist = {},
             onConfirmSharedStreamingLink = {},

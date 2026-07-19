@@ -27,6 +27,21 @@ data class Release(
     val releaseType: String,
     val releaseDate: String? = null,
     val musicBrainzId: String? = null,
-    val isFavorite: Boolean = false,
+    val status: String = ReleaseStatus.NONE,
+    val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+object ReleaseStatus {
+    const val NONE = "none"
+    const val FAVORITE = "favorite"
+    const val BEST = "best"
+    const val LIVE = "live"
+
+    private val cycle = listOf(FAVORITE, BEST, LIVE, NONE)
+
+    fun next(current: String): String {
+        val index = cycle.indexOf(current)
+        return if (index == -1) FAVORITE else cycle[(index + 1) % cycle.size]
+    }
+}

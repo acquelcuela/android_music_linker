@@ -20,7 +20,7 @@ interface ReleaseDao {
     @Query("SELECT * FROM releases WHERE artistId = :artistId ORDER BY releaseDate DESC, title COLLATE NOCASE")
     fun observeForArtist(artistId: Int): Flow<List<Release>>
 
-    @Query("SELECT * FROM releases WHERE artistId = :artistId AND isFavorite = 1 ORDER BY releaseDate DESC, title COLLATE NOCASE")
+    @Query("SELECT * FROM releases WHERE artistId = :artistId AND status != 'none' ORDER BY releaseDate DESC, title COLLATE NOCASE")
     fun observeFavoritesForArtist(artistId: Int): Flow<List<Release>>
 
     @Query("SELECT * FROM releases WHERE title LIKE '%' || :query || '%' ORDER BY releaseDate DESC, title COLLATE NOCASE")
@@ -44,7 +44,7 @@ interface ReleaseDao {
     @Update
     suspend fun update(release: Release)
 
-    @Query("UPDATE releases SET isFavorite = 0 WHERE artistId = :artistId")
+    @Query("UPDATE releases SET status = 'none' WHERE artistId = :artistId")
     suspend fun clearFavoritesForArtist(artistId: Int)
 
     @Delete

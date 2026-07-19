@@ -22,5 +22,8 @@ class ArtistRepository(
 
     suspend fun update(artist: Artist) = artistDao.update(artist)
 
+    suspend fun updateVocalKey(artist: Artist, vocalKey: String?) =
+        artistDao.update(artist.copy(vocalKey = vocalKey))
+
     suspend fun delete(artist: Artist) = artistDao.delete(artist)
 }

@@ -4,10 +4,12 @@ import androidx.room.withTransaction
 import com.kaeru.android_music_linker.data.local.AppDatabase
 import com.kaeru.android_music_linker.data.local.entity.Artist
 import com.kaeru.android_music_linker.data.local.entity.Release
+import com.kaeru.android_music_linker.data.local.entity.ReleaseStatus
 import com.kaeru.android_music_linker.data.local.entity.StreamingLink
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import org.json.JSONObject
 
 @JsonClass(generateAdapter = false)
 data class MusicLinkerBackupData(
@@ -46,12 +48,25 @@ class MusicLinkerBackupRepository(
     }
 
     fun parse(json: String): MusicLinkerBackupData {
-        val backup = adapter.fromJson(json) ?: error("バックアップファイルを読み込めませんでした")
-        require(backup.schemaVersion == CURRENT_SCHEMA_VERSION) {
-            "対応していないバックアップ形式です: ${backup.schemaVersion}"
+        val schemaVersion = JSONObject(json).optInt("schemaVersion", -1)
+        require(schemaVersion in 1..CURRENT_SCHEMA_VERSION) {
+            "対応していないバックアップ形式です: $schemaVersion"
         }
+        val migratedJson = if (schemaVersion < 3) migrateFavoriteFlagToStatus(json) else json
+        val backup = adapter.fromJson(migratedJson) ?: error("バックアップファイルを読み込めませんでした")
         validateReferences(backup)
         return backup
+    }
+
+    private fun migrateFavoriteFlagToStatus(json: String): String {
+        val root = JSONObject(json)
+        val releases = root.optJSONArray("releases") ?: return json
+        for (index in 0 until releases.length()) {
+            val release = releases.getJSONObject(index)
+            val wasFavorite = release.optBoolean("isFavorite", false)
+            release.put("status", if (wasFavorite) ReleaseStatus.FAVORITE else ReleaseStatus.NONE)
+        }
+        return root.toString()
     }
 
     suspend fun replaceAll(backup: MusicLinkerBackupData) {
@@ -78,6 +93,6 @@ class MusicLinkerBackupRepository(
     }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 4
     }
 }

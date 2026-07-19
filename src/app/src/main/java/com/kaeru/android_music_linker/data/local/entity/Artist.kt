@@ -13,6 +13,7 @@ data class Artist(
     val name: String,
     val musicBrainzId: String? = null,
     val isFavorite: Boolean = false,
+    val vocalKey: String? = null,
     val lastCheckedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 )

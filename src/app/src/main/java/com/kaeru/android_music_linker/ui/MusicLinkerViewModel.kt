@@ -8,6 +8,7 @@ import com.kaeru.android_music_linker.data.backup.MusicLinkerBackupData
 import com.kaeru.android_music_linker.data.backup.MusicLinkerBackupRepository
 import com.kaeru.android_music_linker.data.local.entity.Artist
 import com.kaeru.android_music_linker.data.local.entity.Release
+import com.kaeru.android_music_linker.data.local.entity.ReleaseStatus
 import com.kaeru.android_music_linker.data.local.entity.StreamingLink
 import com.kaeru.android_music_linker.data.remote.MusicBrainzArtist
 import com.kaeru.android_music_linker.data.repository.MusicLinkerRepository
@@ -38,7 +39,8 @@ data class MusicLinkerUiState(
     val selectedReleaseId: Int? = null,
     val selectedReleaseLinks: List<StreamingLink> = emptyList(),
     val expandedReleaseTypes: Set<String> = DEFAULT_EXPANDED_RELEASE_TYPES,
-    val showFavoriteReleasesOnly: Boolean = false,
+    val releaseStatusFilter: String? = null,
+    val homeReleaseStatusFilter: String = ReleaseStatus.FAVORITE,
     val streamingLinkDrafts: Map<String, String> = emptyMap(),
     val manualReleaseTitle: String = "",
     val manualReleaseType: String = "album",
@@ -157,7 +159,7 @@ class MusicLinkerViewModel(
                             selectedArtistId = addedArtist?.id ?: it.selectedArtistId,
                             selectedArtistName = addedArtist?.name ?: it.selectedArtistName,
                             selectedReleaseId = null,
-                            showFavoriteReleasesOnly = false,
+                            releaseStatusFilter = null,
                             streamingLinkDrafts = emptyMap(),
                             searchResults = emptyList(),
                             visibleSearchResultCount = INITIAL_SEARCH_RESULT_COUNT,
@@ -192,7 +194,7 @@ class MusicLinkerViewModel(
                 selectedArtistId = artist.id,
                 selectedArtistName = artist.name,
                 selectedReleaseId = null,
-                showFavoriteReleasesOnly = false,
+                releaseStatusFilter = null,
                 streamingLinkDrafts = emptyMap(),
                 manualReleaseTitle = "",
                 manualReleaseDate = "",
@@ -207,7 +209,7 @@ class MusicLinkerViewModel(
                 selectedArtistId = null,
                 selectedArtistName = null,
                 selectedReleaseId = null,
-                showFavoriteReleasesOnly = false,
+                releaseStatusFilter = null,
                 streamingLinkDrafts = emptyMap(),
                 message = null
             )
@@ -225,12 +227,23 @@ class MusicLinkerViewModel(
         }
     }
 
-    fun toggleReleaseFavorite(release: Release) {
+    fun cycleReleaseStatus(release: Release) {
         viewModelScope.launch {
-            runCatching { repository.toggleReleaseFavorite(release) }
+            runCatching { repository.cycleReleaseStatus(release) }
                 .onFailure { error ->
                     localState.update {
                         it.copy(message = error.localizedMessage ?: "お気に入り更新に失敗しました")
+                    }
+                }
+        }
+    }
+
+    fun toggleReleasePinned(release: Release) {
+        viewModelScope.launch {
+            runCatching { repository.toggleReleasePinned(release) }
+                .onFailure { error ->
+                    localState.update {
+                        it.copy(message = error.localizedMessage ?: "ピンの更新に失敗しました")
                     }
                 }
         }
@@ -260,7 +273,7 @@ class MusicLinkerViewModel(
                             selectedArtistId = if (state.selectedArtistId == artist.id) null else state.selectedArtistId,
                             selectedArtistName = if (state.selectedArtistId == artist.id) null else state.selectedArtistName,
                             selectedReleaseId = if (state.selectedArtistId == artist.id) null else state.selectedReleaseId,
-                            showFavoriteReleasesOnly = if (state.selectedArtistId == artist.id) false else state.showFavoriteReleasesOnly,
+                            releaseStatusFilter = if (state.selectedArtistId == artist.id) null else state.releaseStatusFilter,
                             streamingLinkDrafts = if (state.selectedArtistId == artist.id) emptyMap() else state.streamingLinkDrafts,
                             message = "${artist.name} のお気に入りを解除しました"
                         )
@@ -272,6 +285,22 @@ class MusicLinkerViewModel(
                             pendingUnfavoriteArtist = null,
                             message = error.localizedMessage ?: "お気に入り解除に失敗しました"
                         )
+                    }
+                }
+        }
+    }
+
+    fun updateArtistVocalKey(artist: Artist, vocalKey: String?) {
+        viewModelScope.launch {
+            runCatching { repository.updateArtistVocalKey(artist, vocalKey) }
+                .onSuccess {
+                    localState.update {
+                        it.copy(message = "${artist.name} のキーを更新しました")
+                    }
+                }
+                .onFailure { error ->
+                    localState.update {
+                        it.copy(message = error.localizedMessage ?: "キーの更新に失敗しました")
                     }
                 }
         }
@@ -296,15 +325,19 @@ class MusicLinkerViewModel(
         }
     }
 
-    fun toggleFavoriteReleasesOnly() {
+    fun setReleaseStatusFilter(status: String?) {
         localState.update {
             it.copy(
-                showFavoriteReleasesOnly = !it.showFavoriteReleasesOnly,
+                releaseStatusFilter = status,
                 selectedReleaseId = null,
                 streamingLinkDrafts = emptyMap(),
                 message = null
             )
         }
+    }
+
+    fun setHomeReleaseStatusFilter(status: String) {
+        localState.update { it.copy(homeReleaseStatusFilter = status) }
     }
 
     fun updateStreamingLinkDraft(service: String, url: String) {
